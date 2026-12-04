@@ -4,7 +4,13 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 const container = document.querySelector('#webgl-container');
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x080911);
-scene.fog = new THREE.FogExp2(0x080911, 0.12);
+scene.fog = new THREE.FogExp2(0x080911, 0.06);
+
+// Ritmo global del concierto
+const BPM = 128;
+const MIKU_TEAL = 0x39c5bb;
+const CYAN = 0x00f3ff;
+const PINK = 0xff007f;
 
 // 1. Cámara y Renderizador
 const camera = new THREE.PerspectiveCamera(
@@ -29,35 +35,217 @@ container.appendChild(renderer.domElement);
 // 2. Iluminación Cyberpunk
 scene.add(new THREE.AmbientLight(0xffffff, 0.8));
 
-const mainLight = new THREE.DirectionalLight(0x00f3ff, 2.5);
+const mainLight = new THREE.DirectionalLight(CYAN, 2.5);
 mainLight.position.set(3, 5, 4);
 mainLight.castShadow = true;
 mainLight.shadow.mapSize.set(2048, 2048);
 scene.add(mainLight);
 
-const rimLight = new THREE.DirectionalLight(0xff007f, 3.5);
+const rimLight = new THREE.DirectionalLight(PINK, 3.5);
 rimLight.position.set(-4, 3, -2);
 scene.add(rimLight);
 
-const fillLight = new THREE.PointLight(0x00f3ff, 2, 10);
+const fillLight = new THREE.PointLight(CYAN, 2, 10);
 fillLight.position.set(0, 1, 2.5);
 scene.add(fillLight);
 
-// Escenario digital
-const gridHelper = new THREE.GridHelper(20, 30, 0x00f3ff, 0xff007f);
-gridHelper.position.y = 0;
+// Luces de escenario que laten con el ritmo
+const stageLightL = new THREE.PointLight(PINK, 0, 6);
+stageLightL.position.set(-1.2, 0.3, 1.2);
+scene.add(stageLightL);
+const stageLightR = new THREE.PointLight(MIKU_TEAL, 0, 6);
+stageLightR.position.set(2.2, 0.3, 1.2);
+scene.add(stageLightR);
+
+// 3. Escenario
+const STAGE_X = 0.5;
+const STAGE_RADIUS = 1.6;
+const PIT_Y = -0.9;
+
+const stage = new THREE.Mesh(
+  new THREE.CylinderGeometry(STAGE_RADIUS, STAGE_RADIUS + 0.15, -PIT_Y, 64),
+  new THREE.MeshStandardMaterial({ color: 0x10131f, metalness: 0.6, roughness: 0.35 })
+);
+stage.position.set(STAGE_X, PIT_Y / 2, 0);
+stage.receiveShadow = true;
+scene.add(stage);
+
+const stageShadow = new THREE.Mesh(
+  new THREE.CircleGeometry(STAGE_RADIUS, 64),
+  new THREE.ShadowMaterial({ opacity: 0.45 })
+);
+stageShadow.rotation.x = -Math.PI / 2;
+stageShadow.position.set(STAGE_X, 0.002, 0);
+stageShadow.receiveShadow = true;
+scene.add(stageShadow);
+
+function makeRing(radius, color, y) {
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(radius, 0.02, 8, 96),
+    new THREE.MeshBasicMaterial({ color, toneMapped: false, transparent: true })
+  );
+  ring.rotation.x = Math.PI / 2;
+  ring.position.set(STAGE_X, y, 0);
+  scene.add(ring);
+  return ring;
+}
+const topRing = makeRing(STAGE_RADIUS, CYAN, 0.01);
+const bottomRing = makeRing(STAGE_RADIUS + 0.15, PINK, PIT_Y + 0.01);
+
+// Suelo de la pista (público)
+const gridHelper = new THREE.GridHelper(20, 30, CYAN, PINK);
+gridHelper.position.y = PIT_Y;
 scene.add(gridHelper);
 
-const floor = new THREE.Mesh(
-  new THREE.PlaneGeometry(20, 20),
-  new THREE.ShadowMaterial({ opacity: 0.4 })
+// 4. Pantalla LED con ecualizador
+const SCREEN_Z = -3.5;
+const screenBacking = new THREE.Mesh(
+  new THREE.PlaneGeometry(10, 4.2),
+  new THREE.MeshBasicMaterial({ color: 0x0b1020 })
 );
-floor.rotation.x = -Math.PI / 2;
-floor.receiveShadow = true;
-scene.add(floor);
+screenBacking.position.set(STAGE_X, 1.9, SCREEN_Z - 0.05);
+scene.add(screenBacking);
 
-// 3. Partículas de Fondo
-const particleCount = 200;
+const BAR_COUNT = 44;
+const BAR_SPACING = 9.4 / BAR_COUNT;
+const eqBars = new THREE.InstancedMesh(
+  new THREE.BoxGeometry(1, 1, 0.04),
+  new THREE.MeshBasicMaterial({ toneMapped: false, transparent: true, opacity: 0.45 }),
+  BAR_COUNT
+);
+const barColor = new THREE.Color();
+for (let i = 0; i < BAR_COUNT; i++) {
+  const t = i / (BAR_COUNT - 1);
+  barColor.setHex(CYAN).lerp(new THREE.Color(PINK), Math.abs(t - 0.5) * 2);
+  eqBars.setColorAt(i, barColor);
+}
+scene.add(eqBars);
+
+// 5. Haces de luz (reflectores)
+const beamMaterialBase = {
+  transparent: true,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  blending: THREE.AdditiveBlending,
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform vec3 uColor;
+    uniform float uIntensity;
+    varying vec2 vUv;
+    void main() {
+      float fade = pow(vUv.y, 1.6);
+      gl_FragColor = vec4(uColor, fade * uIntensity * 0.32);
+    }
+  `
+};
+
+const beams = [];
+const beamColors = [CYAN, PINK, MIKU_TEAL, PINK, CYAN, MIKU_TEAL];
+beamColors.forEach((color, i) => {
+  const pivot = new THREE.Group();
+  const x = STAGE_X - 4 + i * 1.6;
+  pivot.position.set(x, 5.5, -1.5);
+  const cone = new THREE.Mesh(
+    new THREE.ConeGeometry(0.9, 7, 32, 1, true),
+    new THREE.ShaderMaterial({
+      ...beamMaterialBase,
+      uniforms: {
+        uColor: { value: new THREE.Color(color) },
+        uIntensity: { value: 1 }
+      }
+    })
+  );
+  cone.position.y = -3.5;
+  pivot.add(cone);
+  scene.add(pivot);
+  beams.push({ pivot, cone, phase: i * 1.3, side: x < STAGE_X ? 1 : -1 });
+});
+
+// 6. Público con barras de luz
+function makeGlowTexture() {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.3, 'rgba(255,255,255,0.35)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  return new THREE.CanvasTexture(canvas);
+}
+
+const CROWD_COUNT = 150;
+const STICK_LENGTH = 0.22;
+const silhouetteMaterial = new THREE.MeshBasicMaterial({ color: 0x04050a });
+const bodies = new THREE.InstancedMesh(
+  new THREE.CapsuleGeometry(0.17, 0.55, 4, 8),
+  silhouetteMaterial,
+  CROWD_COUNT
+);
+const heads = new THREE.InstancedMesh(
+  new THREE.SphereGeometry(0.12, 12, 8),
+  silhouetteMaterial,
+  CROWD_COUNT
+);
+const sticks = new THREE.InstancedMesh(
+  new THREE.CylinderGeometry(0.012, 0.012, STICK_LENGTH, 6),
+  new THREE.MeshBasicMaterial({ toneMapped: false }),
+  CROWD_COUNT
+);
+const glows = new THREE.InstancedMesh(
+  new THREE.PlaneGeometry(1, 1),
+  new THREE.MeshBasicMaterial({
+    map: makeGlowTexture(),
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false
+  }),
+  CROWD_COUNT
+);
+
+const crowd = [];
+const tmpMatrix = new THREE.Matrix4();
+const tmpQuat = new THREE.Quaternion();
+const tmpPos = new THREE.Vector3();
+const tmpScale = new THREE.Vector3();
+const zAxis = new THREE.Vector3(0, 0, 1);
+const stickColor = new THREE.Color();
+
+for (let i = 0; i < CROWD_COUNT; i++) {
+  const x = STAGE_X + (Math.random() - 0.5) * 9;
+  const z = 1.9 + Math.random() * 1.0;
+  const height = 1.12 + Math.random() * 0.15;
+  const bodyY = PIT_Y + height * 0.42;
+  const headY = PIT_Y + height;
+
+  tmpMatrix.makeTranslation(x, bodyY, z);
+  bodies.setMatrixAt(i, tmpMatrix);
+  tmpMatrix.makeTranslation(x, headY, z);
+  heads.setMatrixAt(i, tmpMatrix);
+
+  // La mayoría con el color de Miku; algunos rosas
+  stickColor.setHex(Math.random() < 0.8 ? MIKU_TEAL : PINK);
+  sticks.setColorAt(i, stickColor);
+  glows.setColorAt(i, stickColor);
+
+  crowd.push({
+    hand: new THREE.Vector3(x + (Math.random() < 0.5 ? -0.14 : 0.14), headY + 0.06, z),
+    phase: (Math.random() - 0.5) * 0.6
+  });
+}
+[bodies, heads, sticks, glows].forEach((mesh) => scene.add(mesh));
+
+// 7. Partículas de fondo (polvo / humo)
+const particleCount = 250;
 const particleGeometry = new THREE.BufferGeometry();
 const particlePositions = new Float32Array(particleCount * 3);
 
@@ -69,7 +257,7 @@ for (let i = 0; i < particleCount * 3; i += 3) {
 
 particleGeometry.setAttribute('position', new THREE.BufferAttribute(particlePositions, 3));
 const particleMaterial = new THREE.PointsMaterial({
-  color: 0x00f3ff,
+  color: CYAN,
   size: 0.03,
   transparent: true,
   opacity: 0.7
@@ -77,11 +265,12 @@ const particleMaterial = new THREE.PointsMaterial({
 const particleSystem = new THREE.Points(particleGeometry, particleMaterial);
 scene.add(particleSystem);
 
-// 4. Variables de Movimiento e Interacción
+// 8. Variables de Movimiento e Interacción
+const BASE_DANCE_SPEED = 1.0;
 let lastMousePos = { x: 0, y: 0 };
 let lastMouseMoveTime = performance.now();
-let targetDanceSpeed = 0;
-let currentDanceSpeed = 0;
+let targetDanceSpeed = BASE_DANCE_SPEED;
+let currentDanceSpeed = BASE_DANCE_SPEED;
 
 let isDragging = false;
 let previousDragPos = { x: 0, y: 0 };
@@ -92,6 +281,13 @@ let jumpProgress = 1;
 function triggerJump() {
   if (jumpProgress < 1) return;
   jumpProgress = 0;
+}
+
+function boostDance(distance, dt) {
+  if (dt > 0) {
+    const rawSpeed = distance / (dt * 1000);
+    targetDanceSpeed = BASE_DANCE_SPEED + Math.min(rawSpeed * 1.8, 3.0);
+  }
 }
 
 window.addEventListener('keydown', (event) => {
@@ -118,12 +314,7 @@ window.addEventListener('mousemove', (e) => {
 
   const dx = e.clientX - lastMousePos.x;
   const dy = e.clientY - lastMousePos.y;
-  const distance = Math.sqrt(dx * dx + dy * dy);
-
-  if (dt > 0) {
-    const rawSpeed = distance / (dt * 1000);
-    targetDanceSpeed = Math.min(rawSpeed * 1.8, 4.0);
-  }
+  boostDance(Math.sqrt(dx * dx + dy * dy), dt);
   lastMousePos = { x: e.clientX, y: e.clientY };
 
   if (isDragging) {
@@ -150,7 +341,6 @@ window.addEventListener('touchstart', (e) => {
 window.addEventListener('touchend', () => { isDragging = false; });
 window.addEventListener('touchmove', (e) => {
   if (e.touches.length !== 1) return;
-  e.preventDefault();
   const touchX = e.touches[0].clientX;
   const touchY = e.touches[0].clientY;
 
@@ -160,29 +350,33 @@ window.addEventListener('touchmove', (e) => {
 
   const dx = touchX - lastMousePos.x;
   const dy = touchY - lastMousePos.y;
-  const distance = Math.sqrt(dx * dx + dy * dy);
-
-  if (dt > 0) {
-    targetDanceSpeed = Math.min((distance / (dt * 1000)) * 1.8, 4.0);
-  }
+  boostDance(Math.sqrt(dx * dx + dy * dy), dt);
   lastMousePos = { x: touchX, y: touchY };
 
   if (isDragging) {
     const deltaX = touchX - previousDragPos.x;
     const deltaY = touchY - previousDragPos.y;
 
-    targetRotationY += deltaX * 0.008;
-    targetRotationX += deltaY * 0.005;
-    targetRotationX = Math.max(-0.3, Math.min(0.4, targetRotationX));
+    // Arrastre horizontal gira a Miku; el vertical deja hacer scroll a la página
+    if (Math.abs(deltaX) > Math.abs(deltaY)) {
+      e.preventDefault();
+      targetRotationY += deltaX * 0.008;
+    }
 
     previousDragPos = { x: touchX, y: touchY };
   }
 }, { passive: false });
 
-// 5. Carga de Modelo GLTF (Ruta compatible con Vite dev server)
+// Oculta la guía de controles al bajar a las fechas
+const guide = document.querySelector('.interaction-guide');
+window.addEventListener('scroll', () => {
+  if (guide) guide.style.opacity = window.scrollY > 80 ? '0' : '1';
+}, { passive: true });
+
+// 9. Carga de Modelo GLTF (Ruta compatible con Vite dev server)
 let characterModel;
 let mixer;
-const modelBasePosition = new THREE.Vector3(0.5, 0, 0);
+const modelBasePosition = new THREE.Vector3(STAGE_X, 0, 0);
 
 const loader = new GLTFLoader();
 const modelUrl = `${import.meta.env.BASE_URL}modelos/personaje.glb`.replace('//', '/');
@@ -243,20 +437,21 @@ loader.load(
 
 const clock = new THREE.Clock();
 
-// 6. Bucle Animado 3D
+// 10. Bucle Animado 3D
 function animate() {
   requestAnimationFrame(animate);
 
   const delta = clock.getDelta();
-  jumpProgress = Math.min(jumpProgress + delta / 0.8, 1);
-  const timeSinceLastMove = performance.now() - lastMouseMoveTime;
+  const t = clock.elapsedTime;
+  const beat = t * (BPM / 60);
+  const pulse = Math.exp(-(beat % 1) * 4); // golpe fuerte en cada tiempo que se apaga
 
-  if (timeSinceLastMove > 60) {
-    targetDanceSpeed = 0;
+  jumpProgress = Math.min(jumpProgress + delta / 0.8, 1);
+  if (performance.now() - lastMouseMoveTime > 60) {
+    targetDanceSpeed = BASE_DANCE_SPEED;
   }
 
   currentDanceSpeed += (targetDanceSpeed - currentDanceSpeed) * 0.15;
-  if (currentDanceSpeed < 0.01) currentDanceSpeed = 0;
 
   if (mixer) {
     mixer.update(delta * currentDanceSpeed);
@@ -273,7 +468,53 @@ function animate() {
     camera.lookAt(characterModel.position.x, 1.0, characterModel.position.z);
   }
 
+  // Luces al ritmo
+  rimLight.intensity = 2.5 + pulse * 2.5;
+  stageLightL.intensity = pulse * 6;
+  stageLightR.intensity = Math.exp(-((beat + 0.5) % 1) * 4) * 6;
+  topRing.material.opacity = 0.5 + pulse * 0.5;
+  bottomRing.material.opacity = 0.4 + (1 - pulse) * 0.4;
+
+  // Reflectores que barren el escenario
+  beams.forEach(({ pivot, cone, phase, side }) => {
+    pivot.rotation.z = side * 0.35 + Math.sin(t * 0.7 + phase) * 0.4;
+    pivot.rotation.x = 0.25 + Math.sin(t * 0.5 + phase * 2) * 0.15;
+    cone.material.uniforms.uIntensity.value = 0.6 + pulse * 0.6;
+  });
+
+  // Ecualizador de la pantalla
+  for (let i = 0; i < BAR_COUNT; i++) {
+    const wave = Math.abs(Math.sin(i * 0.37 + t * 2.1) * Math.sin(i * 0.13 - t * 1.3));
+    const h = 0.15 + 2.6 * (0.35 * pulse + 0.65 * wave);
+    tmpPos.set(STAGE_X - 4.7 + i * BAR_SPACING + BAR_SPACING / 2, 0.15 + h / 2, SCREEN_Z);
+    tmpScale.set(BAR_SPACING * 0.7, h, 1);
+    tmpMatrix.compose(tmpPos, tmpQuat.identity(), tmpScale);
+    eqBars.setMatrixAt(i, tmpMatrix);
+  }
+  eqBars.instanceMatrix.needsUpdate = true;
+
+  // Barras de luz del público, sincronizadas con el ritmo
+  for (let i = 0; i < CROWD_COUNT; i++) {
+    const { hand, phase } = crowd[i];
+    const angle = Math.sin(beat * Math.PI * 0.5 + phase) * 0.55;
+    tmpQuat.setFromAxisAngle(zAxis, angle);
+    tmpPos.set(
+      hand.x - Math.sin(angle) * STICK_LENGTH / 2,
+      hand.y + Math.cos(angle) * STICK_LENGTH / 2,
+      hand.z
+    );
+    tmpMatrix.compose(tmpPos, tmpQuat, tmpScale.set(1, 1, 1));
+    sticks.setMatrixAt(i, tmpMatrix);
+
+    const glowSize = 0.18 + pulse * 0.08;
+    tmpMatrix.compose(tmpPos, tmpQuat.identity(), tmpScale.set(glowSize, glowSize * 1.6, 1));
+    glows.setMatrixAt(i, tmpMatrix);
+  }
+  sticks.instanceMatrix.needsUpdate = true;
+  glows.instanceMatrix.needsUpdate = true;
+
   particleSystem.rotation.y += 0.0005;
+  particleMaterial.size = 0.03 + pulse * 0.015;
 
   renderer.render(scene, camera);
 }

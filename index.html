@@ -98,6 +98,8 @@
       border-left: 3px solid #00f3ff;
       backdrop-filter: blur(8px);
       border-radius: 0 6px 6px 0;
+      transition: opacity 0.3s ease;
+      z-index: 5;
     }
 
     .guide-line {
@@ -110,7 +112,41 @@
     .tour-section {
       padding: 4rem;
       max-width: 1200px;
-      margin-top: 15vh;
+      margin-top: 55vh;
+    }
+
+    .live-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: 'Orbitron', sans-serif;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 2px;
+      color: #fff;
+      border: 1px solid rgba(255, 0, 127, 0.6);
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(255, 0, 127, 0.12);
+    }
+
+    .live-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #ff007f;
+      box-shadow: 0 0 8px #ff007f;
+      animation: live-blink 0.9375s ease-out infinite; /* 128 BPM, cada 2 tiempos */
+    }
+
+    @keyframes live-blink {
+      0% { opacity: 1; transform: scale(1.2); }
+      100% { opacity: 0.25; transform: scale(0.8); }
+    }
+
+    .hero-content h1,
+    .hero-content p {
+      text-shadow: 0 2px 12px rgba(8, 9, 17, 0.9);
     }
 
     .tour-card {
@@ -149,6 +185,11 @@
     @media (max-width: 768px) {
       .hero-content, .tour-section { padding: 1.5rem; }
       .interaction-guide { display: none; }
+      .cyber-header { padding: 1rem 1.5rem; }
+      .logo { white-space: nowrap; }
+      .logo-text { font-size: 1rem; letter-spacing: 1px; }
+      .live-badge { font-size: 0.65rem; padding: 4px 10px; white-space: nowrap; }
+      .tour-section { margin-top: 45vh; }
     }
   </style>
 </head>
@@ -165,6 +206,7 @@
         <span class="badge">CV01</span>
         <span class="logo-text">HATSUNE MIKU</span>
       </div>
+      <span class="live-badge"><span class="live-dot"></span>EN VIVO</span>
     </header>
 
     <main class="hero-content">
