@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 const container = document.querySelector('#webgl-container');
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x080911);
+// Sin scene.background: el canvas es transparente y el fondo lo pone el CSS (body)
 scene.fog = new THREE.FogExp2(0x080911, 0.06);
 
 // Ritmo global del concierto
@@ -11,6 +11,19 @@ const BPM = 128;
 const MIKU_TEAL = 0x39c5bb;
 const CYAN = 0x00f3ff;
 const PINK = 0xff007f;
+
+// map(): convierte un valor de un rango a otro (la misma función de la clase)
+function map(valor, inMin, inMax, outMin, outMax) {
+  const t = (valor - inMin) / (inMax - inMin);
+  return outMin + t * (outMax - outMin);
+}
+
+// Capas para el parallax: cada grupo se desplaza según su profundidad (ver animate)
+const screenLayer = new THREE.Group();
+const beamLayer = new THREE.Group();
+const crowdLayer = new THREE.Group();
+const particleLayer = new THREE.Group();
+scene.add(screenLayer, beamLayer, crowdLayer, particleLayer);
 
 // 1. Cámara y Renderizador
 const camera = new THREE.PerspectiveCamera(
@@ -38,7 +51,7 @@ scene.add(new THREE.AmbientLight(0xffffff, 0.8));
 const mainLight = new THREE.DirectionalLight(CYAN, 2.5);
 mainLight.position.set(3, 5, 4);
 mainLight.castShadow = true;
-mainLight.shadow.mapSize.set(2048, 2048);
+mainLight.shadow.mapSize.set(1024, 1024); // 1024 basta y cuesta 4× menos que 2048
 scene.add(mainLight);
 
 const rimLight = new THREE.DirectionalLight(PINK, 3.5);
@@ -104,7 +117,7 @@ const screenBacking = new THREE.Mesh(
   new THREE.MeshBasicMaterial({ color: 0x0b1020 })
 );
 screenBacking.position.set(STAGE_X, 1.9, SCREEN_Z - 0.05);
-scene.add(screenBacking);
+screenLayer.add(screenBacking);
 
 const BAR_COUNT = 44;
 const BAR_SPACING = 9.4 / BAR_COUNT;
@@ -119,7 +132,7 @@ for (let i = 0; i < BAR_COUNT; i++) {
   barColor.setHex(CYAN).lerp(new THREE.Color(PINK), Math.abs(t - 0.5) * 2);
   eqBars.setColorAt(i, barColor);
 }
-scene.add(eqBars);
+screenLayer.add(eqBars);
 
 // 5. Haces de luz (reflectores)
 const beamMaterialBase = {
@@ -163,7 +176,7 @@ beamColors.forEach((color, i) => {
   );
   cone.position.y = -3.5;
   pivot.add(cone);
-  scene.add(pivot);
+  beamLayer.add(pivot);
   beams.push({ pivot, cone, phase: i * 1.3, side: x < STAGE_X ? 1 : -1 });
 });
 
@@ -242,7 +255,7 @@ for (let i = 0; i < CROWD_COUNT; i++) {
     phase: (Math.random() - 0.5) * 0.6
   });
 }
-[bodies, heads, sticks, glows].forEach((mesh) => scene.add(mesh));
+[bodies, heads, sticks, glows].forEach((mesh) => crowdLayer.add(mesh));
 
 // 7. Partículas de fondo (polvo / humo)
 const particleCount = 250;
@@ -263,7 +276,61 @@ const particleMaterial = new THREE.PointsMaterial({
   opacity: 0.7
 });
 const particleSystem = new THREE.Points(particleGeometry, particleMaterial);
-scene.add(particleSystem);
+particleLayer.add(particleSystem);
+
+// 7b. Objeto héroe: micrófono holográfico hecho solo con primitivas
+const mic = new THREE.Group();      // posición en escena (flota)
+const micTilt = new THREE.Group();  // rotación hacia el cursor
+mic.add(micTilt);
+scene.add(mic);
+
+const micMetal = new THREE.MeshStandardMaterial({ color: 0x1a1f2e, metalness: 0.9, roughness: 0.25 });
+const micChrome = new THREE.MeshStandardMaterial({ color: 0xcfd8e6, metalness: 1, roughness: 0.15 });
+const micTeal = new THREE.MeshBasicMaterial({ color: MIKU_TEAL, toneMapped: false });
+const micPink = new THREE.MeshBasicMaterial({ color: PINK, toneMapped: false });
+
+// Cabeza: esfera cromada + rejilla de alambre teal encima
+const micHead = new THREE.Mesh(new THREE.SphereGeometry(0.16, 32, 16), micChrome);
+micHead.position.y = 0.42;
+const micGrille = new THREE.Mesh(
+  new THREE.IcosahedronGeometry(0.168, 2),
+  new THREE.MeshBasicMaterial({ color: MIKU_TEAL, wireframe: true, toneMapped: false, transparent: true, opacity: 0.8 })
+);
+micGrille.position.y = 0.42;
+// Aro rosa en el ecuador de la cabeza
+const micBand = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.014, 8, 48), micPink);
+micBand.rotation.x = Math.PI / 2;
+micBand.position.y = 0.42;
+// Cuello y mango (conos truncados)
+const micNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.05, 0.1, 24), micChrome);
+micNeck.position.y = 0.25;
+const micHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.034, 0.55, 24), micMetal);
+micHandle.position.y = -0.07;
+// Botón de encendido y tapa inferior
+const micButton = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.07, 0.02), micTeal);
+micButton.position.set(0, 0.06, 0.047);
+const micCap = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.01, 8, 24), micPink);
+micCap.rotation.x = Math.PI / 2;
+micCap.position.y = -0.345;
+// Halo holográfico que gira alrededor
+const micHalo = new THREE.Mesh(
+  new THREE.TorusGeometry(0.3, 0.006, 6, 64),
+  new THREE.MeshBasicMaterial({ color: CYAN, toneMapped: false, transparent: true, opacity: 0.6 })
+);
+micHalo.position.y = 0.42;
+
+micTilt.add(micHead, micGrille, micBand, micNeck, micHandle, micButton, micCap, micHalo);
+
+function placeMic() {
+  if (isMobileViewport()) {
+    mic.position.set(STAGE_X + 0.55, 2.25, 0.3);
+    mic.scale.setScalar(0.75);
+  } else {
+    mic.position.set(STAGE_X + 1.35, 1.35, 0.6);
+    mic.scale.setScalar(1);
+  }
+}
+placeMic();
 
 // 8. Variables de Movimiento e Interacción
 const BASE_DANCE_SPEED = 1.0;
@@ -277,6 +344,17 @@ let previousDragPos = { x: 0, y: 0 };
 let targetRotationY = 0;
 let targetRotationX = 0;
 let jumpProgress = 1;
+
+// Puntero normalizado: -1 a 1, centro en 0, +1 arriba.
+// En el evento solo se guarda; en animate() se suaviza y se mapea.
+const pointerTarget = { x: 0, y: 0 };
+const pointer = { x: 0, y: 0 };
+const POINTER_COF = 0.08;
+
+window.addEventListener('pointermove', (e) => {
+  pointerTarget.x = (e.clientX / window.innerWidth) * 2 - 1;
+  pointerTarget.y = -(e.clientY / window.innerHeight) * 2 + 1;
+});
 
 function triggerJump() {
   if (jumpProgress < 1) return;
@@ -437,6 +515,16 @@ loader.load(
 
 const clock = new THREE.Clock();
 
+// Profundidad (z) de cada capa secundaria: la cámara está en z ≈ 3.8
+const NEAR_Z = 2.4, FAR_Z = -3.5;        // público (cerca) … pantalla (lejos)
+const NEAR_RANGE = 0.25, FAR_RANGE = 0.03;
+const parallaxLayers = [
+  { group: crowdLayer, z: 2.4 },
+  { group: particleLayer, z: 0 },
+  { group: beamLayer, z: -1.5 },
+  { group: screenLayer, z: -3.5 }
+];
+
 // 10. Bucle Animado 3D
 function animate() {
   requestAnimationFrame(animate);
@@ -457,13 +545,46 @@ function animate() {
     mixer.update(delta * currentDanceSpeed);
   }
 
+  // Suavizar el puntero (interpolación)
+  pointer.x += (pointerTarget.x - pointer.x) * POINTER_COF;
+  pointer.y += (pointerTarget.y - pointer.y) * POINTER_COF;
+
+  // ── Objeto héroe: el micrófono se inclina para apuntar al cursor
+  //   x del mouse  -1 → 1   →  rotation.z   0.5 → -0.5   (la cabeza se va hacia el cursor)
+  //   x del mouse  -1 → 1   →  rotation.y  -0.6 →  0.6   (gira para dar volumen 3D)
+  //   y del mouse  -1 → 1   →  rotation.x   0.7 → -0.2   (abajo: se inclina hacia ti)
+  micTilt.rotation.z = map(pointer.x, -1, 1, 0.5, -0.5);
+  micTilt.rotation.y = map(pointer.x, -1, 1, -0.6, 0.6);
+  micTilt.rotation.x = map(pointer.y, -1, 1, 0.7, -0.2);
+  micTilt.position.y = Math.sin(t * 1.6) * 0.04; // flota
+  micHalo.rotation.x = Math.PI / 2 + Math.sin(t * 0.9) * 0.5;
+  micHalo.rotation.y = t * 1.2;
+  micGrille.rotation.y = -t * 0.4;
+  micHalo.material.opacity = 0.35 + pulse * 0.5;
+
+  // ── Extensión 1: parallax por profundidad (dos map)
+  //   1) la profundidad decide el rango: más cerca de la cámara → más movimiento
+  //   2) el mouse decide cuánto de ese rango se usa
+  parallaxLayers.forEach(({ group, z }) => {
+    const range = map(z, NEAR_Z, FAR_Z, NEAR_RANGE, FAR_RANGE);
+    group.position.x = map(pointer.x, -1, 1, range, -range);
+    group.position.y = map(pointer.y, -1, 1, range * 0.5, -range * 0.5);
+  });
+
+  // ── Extensión 2: el mouse mueve la luz de relleno (y con ella el brillo sobre Miku y el micro)
+  fillLight.position.x = map(pointer.x, -1, 1, STAGE_X - 2, STAGE_X + 2);
+  fillLight.position.y = map(pointer.y, -1, 1, -0.2, 2.6);
+
   if (characterModel) {
     const basePosition =
       characterModel.userData.basePosition ?? characterModel.position;
     const jumpOffset = Math.sin(jumpProgress * Math.PI) * 0.45;
     characterModel.position.y = basePosition.y + jumpOffset;
-    characterModel.rotation.y += (targetRotationY - characterModel.rotation.y) * 0.08;
-    characterModel.rotation.x += (targetRotationX - characterModel.rotation.x) * 0.08;
+    // Miku también voltea un poco hacia el cursor (rango chico), más lo que gires arrastrando
+    const lookY = targetRotationY + map(pointer.x, -1, 1, -0.35, 0.35);
+    const lookX = targetRotationX + map(pointer.y, -1, 1, 0.08, -0.08);
+    characterModel.rotation.y += (lookY - characterModel.rotation.y) * 0.08;
+    characterModel.rotation.x += (lookX - characterModel.rotation.x) * 0.08;
 
     camera.lookAt(characterModel.position.x, 1.0, characterModel.position.z);
   }
@@ -532,6 +653,7 @@ function updateViewport() {
   camera.updateProjectionMatrix();
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2));
   renderer.setSize(width, height);
+  placeMic();
 }
 
 window.addEventListener('resize', updateViewport);
